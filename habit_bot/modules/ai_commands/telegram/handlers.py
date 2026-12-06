@@ -63,6 +63,14 @@ class AiInput(StatesGroup):
     correct = State()  # «✏️ Исправить»
 
 
+def preview(lines: list[str], limit: int = PAGE) -> list[str]:
+    """Короткий список для предпросмотра и отчёта, чтобы сохранить кнопки под сообщением."""
+    shown = [line if len(line) <= 120 else f"{line[:119]}…" for line in lines[:limit]]
+    if len(lines) > limit:
+        shown.append(f"… и ещё {len(lines) - limit}.")
+    return shown
+
+
 def card_text(view: CommandView, page: int = 0) -> str:
     """«Понял так: 1. ➕ 24.10 Еда: …»; в заполнении — группы и страница по 10 пунктов."""
     lines = ["Понял так:"]
@@ -74,11 +82,12 @@ def card_text(view: CommandView, page: int = 0) -> str:
             lines.append(f"Страница {page + 1} из {(len(ops) + PAGE - 1) // PAGE}")
     start = page * PAGE if view.mode in GROUPED else 0
     shown = ops[start: start + PAGE] if view.mode in GROUPED else ops
-    lines += [f"{i}. {op['line']}" for i, op in enumerate(shown, start + 1)]
+    numbered = [f"{i}. {op['line']}" for i, op in enumerate(shown, start + 1)]
+    lines += preview(numbered) if view.mode in GROUPED else numbered
     if view.skipped:
         lines.append("")
         lines.append("Не выполню:")
-        lines += [f"• {s}" for s in view.skipped]
+        lines += preview([f"• {s}" for s in view.skipped], limit=8)
     return "\n".join(lines)
 
 
@@ -225,12 +234,12 @@ def build_ai_router(commands: TextCommands, screens: Screens, day_card: Callable
         if executed is None:  # pragma: no cover — гонка двух одновременных нажатий: второе уже ничего не делает
             return
         done = executed.done
-        lines = ["Готово:", *[f"{i}. {line}" for i, line in enumerate(done.lines, 1)]]
+        lines = ["Готово:", *preview([f"{i}. {line}" for i, line in enumerate(done.lines, 1)])]
         if done.failed:
-            lines += ["", "Не получилось:", *[f"• {f}" for f in done.failed]]
+            lines += ["", "Не получилось:", *preview([f"• {f}" for f in done.failed], limit=8)]
         rows = [[btn(actor, "↩️ Отменить всё", "undo", callback_data.v)]]
         if save_recipe_button is not None:
-            rows += [[save_recipe_button(actor, entry_id, name)] for entry_id, name in done.approx]
+            rows += [[save_recipe_button(actor, entry_id, name)] for entry_id, name in done.approx[:PAGE]]
         render = day_card()
         card = ""
         if render is not None and executed.days:

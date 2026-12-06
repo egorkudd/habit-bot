@@ -158,7 +158,8 @@ class Planner:
         line = (f"➕ {format_day(x.day)} Еда: {name} — {format_number(n.kcal)} ккал · Б {p} · Ж {f} · У {c} "
                 "(справочник)")
         return {"group": "food", "line": line, "day": x.day.isoformat(), "name": name[:64],
-                "nutrients": [str(v) for v in n.values()], "price": None, "approx": True}
+                "nutrients": [str(v) for v in n.values()],
+                "price": str(x.price) if x.price is not None else None, "approx": True}
 
     async def _entry(self, day: date, name: str, time: str | None) -> Any:
         self._day(day, name)
