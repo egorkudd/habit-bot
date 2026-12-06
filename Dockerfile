@@ -15,6 +15,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends fonts-dejavu-co
 COPY requirements.txt .
 RUN pip install -r requirements.txt
 COPY habit_bot ./habit_bot
+# Alembic вычисляет ревизию при сборке, а проверки в контейнере читают её из файла.
+RUN python -c "from habit_bot.kernel.migrations import head_revision; print(head_revision())" \
+    > /app/.migration-head && mv /app/.migration-head /app/habit_bot/migrations/.head
 
 ARG VERSION=dev
 LABEL org.opencontainers.image.source="https://github.com/egorkudd/habit-bot" \

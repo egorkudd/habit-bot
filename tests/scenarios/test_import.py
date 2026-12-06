@@ -115,7 +115,9 @@ async def test_s149_import_big_file_and_ai_without_key(world: World, owner: Pers
                for i in range(300)]
     card = await owner.send_document("year.json", json.dumps(actions, ensure_ascii=False).encode())
     assert card.startswith("Понял так:\nПривычки: 300\nСтраница 1 из 30")
-    await owner.tap("✅ Выполнить всё")
+    done = await owner.tap("✅ Выполнить всё")
+    assert "… и ещё 290." in done
+    assert "↩️ Отменить всё" in owner.labels()
     marks = await world.service("habits").entries_between(actor, date(2026, 1, 1), TODAY)
     assert len(marks) == 300
     await owner.tap("☰ Ещё")
@@ -186,7 +188,7 @@ async def test_s155_import_resolves_reference_without_kcal(world: World, owner: 
     actor = await _actor(world)
     await _start_import(owner)
     card = await owner.say(json.dumps([
-        {"type": "food.add", "day": "2026-11-02", "item": "гречка", "quantity": 150},
+        {"type": "food.add", "day": "2026-11-02", "item": "гречка", "quantity": 150, "price": 70},
         {"type": "food.add", "day": "2026-11-02", "item": "Блин Цезарь (Теремок)"},
         {"type": "food.add", "day": "2026-11-02", "item": "картошка фри"},
         {"type": "food.add", "day": "2026-11-02", "item": "Суп мамин", "kcal": 300},
@@ -197,3 +199,4 @@ async def test_s155_import_resolves_reference_without_kcal(world: World, owner: 
     await owner.tap("✅ Выполнить всё")
     entries = await world.service("food").entries(actor, YESTERDAY)
     assert [e.name for e in entries] == ["Гречка варёная, 150 г", "Блин Цезарь (Теремок)", "Суп мамин"]
+    assert entries[0].price == Decimal(70)

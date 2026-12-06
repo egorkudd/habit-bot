@@ -10,6 +10,7 @@ from aiohttp.test_utils import TestServer
 
 from habit_bot import health
 from habit_bot.app import write_heartbeat
+from habit_bot.kernel import migrations
 from scripts.fake_bot_api import create_app
 
 
@@ -27,6 +28,18 @@ def test_no_database(base_env: dict[str, str]) -> None:
     assert result["ok"] is False
     assert result["checks"]["database"]["ok"] is False
     assert result["checks"]["migrations"]["detail"] == "пропущено: нет базы"
+
+
+def test_image_migration_head(migrated_env: dict[str, str], tmp_path: Path, monkeypatch: Any) -> None:
+    """В образе быстрая проверка сравнивает ревизию БД с файлом, созданным при сборке."""
+    db_path = Path(migrated_env["DATA_DIR"]) / "bot.db"
+    head = migrations.head_revision()
+    marker = tmp_path / ".head"
+    monkeypatch.setattr(migrations, "MIGRATIONS_DIR", tmp_path)
+    marker.write_text(f"{head}\n", encoding="ascii")
+    assert health.check_migrations(db_path)["ok"] is True
+    marker.write_text("other_revision\n", encoding="ascii")
+    assert health.check_migrations(db_path)["code"] == "DB-MIGRATION"
 
 
 def test_stale_or_missing_heartbeat(migrated_env: dict[str, str], clock: Any) -> None:
