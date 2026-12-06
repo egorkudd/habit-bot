@@ -2,7 +2,10 @@
 
 import json
 import os
+import subprocess
+import sys
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +23,32 @@ def test_light_check_ok(migrated_env: dict[str, str], clock: Any) -> None:
     result = health.run_checks(migrated_env, full=False)
     assert result["ok"] is True
     assert set(result["checks"]) == {"database", "migrations", "heartbeat"}
+
+
+def test_docker_probe_skips_full_check_dependencies(migrated_env: dict[str, str]) -> None:
+    """Запуск healthcheck без флагов пропускает импорты для CLI и Telegram."""
+    data_dir = Path(migrated_env["DATA_DIR"])
+    write_heartbeat(data_dir, datetime.now(UTC))
+    marker = data_dir / ".head"
+    marker.write_text(migrations.head_revision(), encoding="ascii")
+    code = """
+import sys
+from pathlib import Path
+from habit_bot.kernel import migrations
+
+migrations.MIGRATIONS_DIR = Path(sys.argv.pop())
+before = set(sys.modules)
+from habit_bot.health import main
+
+status = main()
+assert not (set(sys.modules) - before) & {"argparse", "asyncio"}
+sys.exit(status)
+"""
+    run = subprocess.run(
+        [sys.executable, "-c", code, str(marker.parent)],
+        env={**os.environ, **migrated_env}, capture_output=True, text=True, check=True,
+    )
+    assert run.stdout.startswith("✅ здоров")
 
 
 def test_no_database(base_env: dict[str, str]) -> None:

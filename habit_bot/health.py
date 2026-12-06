@@ -7,8 +7,6 @@
 
 from __future__ import annotations
 
-import argparse
-import asyncio
 import json
 import os
 import shutil
@@ -83,21 +81,25 @@ def check_memory(meminfo: Path = Path("/proc/meminfo")) -> dict[str, Any]:
 
 
 async def _get_me(settings: Settings) -> str:
+    from asyncio import wait_for
+
     from aiogram import Bot
 
     from habit_bot.channels.telegram.channel import build_session
 
     bot = Bot(settings.bot_token, session=build_session(settings))
     try:
-        me = await asyncio.wait_for(bot.get_me(), TELEGRAM_TIMEOUT_SECONDS)
+        me = await wait_for(bot.get_me(), TELEGRAM_TIMEOUT_SECONDS)
     finally:
         await bot.session.close()
     return f"@{me.username}"
 
 
 def check_telegram(settings: Settings) -> dict[str, Any]:
+    from asyncio import run
+
     try:
-        username = asyncio.run(_get_me(settings))
+        username = run(_get_me(settings))
     except Exception as err:
         return _result(False, f"getMe не отвечает: {type(err).__name__}", code="TG-NET")
     return _result(True, f"getMe отвечает: {username}")
@@ -132,12 +134,18 @@ def format_text(result: dict[str, Any]) -> str:
 
 
 def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Проверка здоровья habit-bot")
-    parser.add_argument("--full", action="store_true", help="плюс Telegram, диск и память")
-    parser.add_argument("--json", action="store_true", help="вывод в JSON")
-    args = parser.parse_args(argv)
-    result = run_checks(os.environ if env is None else env, full=args.full)
-    print(json.dumps(result, ensure_ascii=False) if args.json else format_text(result))
+    argv = sys.argv[1:] if argv is None else argv
+    full = as_json = False
+    if argv:
+        import argparse
+
+        parser = argparse.ArgumentParser(description="Проверка здоровья habit-bot")
+        parser.add_argument("--full", action="store_true", help="плюс Telegram, диск и память")
+        parser.add_argument("--json", action="store_true", help="вывод в JSON")
+        args = parser.parse_args(argv)
+        full, as_json = args.full, args.json
+    result = run_checks(os.environ if env is None else env, full=full)
+    print(json.dumps(result, ensure_ascii=False) if as_json else format_text(result))
     return 0 if result["ok"] else 1
 
 
