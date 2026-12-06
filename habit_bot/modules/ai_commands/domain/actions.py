@@ -219,14 +219,17 @@ def parse_reply(text: str, limit: int = MAX_ACTIONS, *, bare_list: bool = False)
     просто ``[...]``."""
     try:
         payload = json.loads(text)
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise ReplyInvalid("не JSON") from exc
     if bare_list and isinstance(payload, list):
         payload = {"actions": payload}
     if not isinstance(payload, dict) or not isinstance(payload.get("actions", []), list):
         raise ReplyInvalid("нет списка actions")
+    raw_actions = payload.get("actions", [])
+    if bare_list and len(raw_actions) > limit:
+        raise ReplyInvalid(f"больше {limit} действий, разбейте на части")
     actions, dropped = [], 0
-    for raw in payload.get("actions", [])[:limit]:
+    for raw in raw_actions[:limit]:
         try:
             actions.append(_ADAPTER.validate_python(raw))
         except ValidationError:

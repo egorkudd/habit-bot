@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import uuid
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -290,16 +291,7 @@ class Food:
         """Запись еды из своего списка: количество — порции, граммы или штуки по единице продукта."""
 
         async def action(session: AsyncSession) -> dict[str, Any]:
-            item = await self._own_item(session, actor, item_public_id)
-            if item is None:
-                raise AppError("UI-STALE")
-            unit = Unit(item.unit)
-            check_quantity(unit, quantity)
-            per_unit = Nutrients.of(item.kcal, item.protein, item.fat, item.carbs)
-            values, price = entry_values(per_unit, _dec(item.price), unit, quantity)
-            entry = self._entry(actor, day, item.name, quantity, unit, item.portion_label, values, price, "button")
-            entry.food_item_id = item.id
-            session.add(entry)
+            entry = await self._add_item_entry(session, actor, item_public_id, quantity, day)
             await session.flush()
             return {"entry": entry.public_id.hex}
 
@@ -307,6 +299,33 @@ class Food:
         view = await self.entry(actor, result["entry"])
         assert view is not None
         return view
+
+    async def _add_item_entry(self, session: AsyncSession, actor: Actor, item_public_id: str,
+                              quantity: Decimal, day: date) -> FoodEntry:
+        item = await self._own_item(session, actor, item_public_id)
+        if item is None:
+            raise AppError("UI-STALE")
+        unit = Unit(item.unit)
+        check_quantity(unit, quantity)
+        per_unit = Nutrients.of(item.kcal, item.protein, item.fat, item.carbs)
+        values, price = entry_values(per_unit, _dec(item.price), unit, quantity)
+        entry = self._entry(actor, day, item.name, quantity, unit, item.portion_label, values, price, "button")
+        entry.food_item_id = item.id
+        session.add(entry)
+        return entry
+
+    async def log_items(self, actor: Actor, items: Sequence[tuple[str, Decimal]], *, day: date,
+                        request_id: str) -> list[EntryView]:
+        """Мультивыбор сохраняется одной транзакцией с одним ключом повтора."""
+
+        async def action(session: AsyncSession) -> dict[str, Any]:
+            entries = [await self._add_item_entry(session, actor, public_id, quantity, day)
+                       for public_id, quantity in items]
+            await session.flush()
+            return {"entries": [entry.public_id.hex for entry in entries]}
+
+        result = await self._once(actor, request_id, action)
+        return [view for public_id in result["entries"] if (view := await self.entry(actor, public_id)) is not None]
 
     async def log_other(self, actor: Actor, line: OtherLine, *, day: date, request_id: str | None = None,
                         ) -> EntryView:
