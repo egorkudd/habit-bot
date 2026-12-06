@@ -80,7 +80,7 @@ def test_migrate_upgrade_to_newer_target(tmp_path: Path, monkeypatch: pytest.Mon
     db = tmp_path / "bot.db"
     migrate(f"sqlite:///{db}", "0001_initial")
     calls: list[str] = []
-    monkeypatch.setattr("habit_bot.kernel.migrations.command.upgrade", lambda cfg, target: calls.append(target))
+    monkeypatch.setattr("alembic.command.upgrade", lambda cfg, target: calls.append(target))
     migrate(f"sqlite:///{db}", "0009_future")
     assert calls == ["0009_future"]
 

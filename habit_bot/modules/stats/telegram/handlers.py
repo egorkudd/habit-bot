@@ -4,8 +4,11 @@
 from __future__ import annotations
 
 import html
+import logging
+from asyncio import Semaphore, to_thread
 from contextlib import suppress
 from datetime import date, timedelta
+from time import perf_counter
 
 from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramBadRequest
@@ -29,6 +32,9 @@ from habit_bot.kernel.domain.formatting import format_day
 from habit_bot.kernel.identity import Actor
 from habit_bot.modules.stats.domain.periods import LABELS, Kind
 from habit_bot.modules.stats.usecases import NUTRIENTS, Section, Stats
+from habit_bot.platform.stats.data import DayStats, Overview
+
+log = logging.getLogger(__name__)
 
 KEY = "stats"
 SETTINGS_KEY = "stats_settings"
@@ -68,6 +74,7 @@ def _parse_day(code: str, fallback: date) -> date:
 def build_stats_router(stats: Stats, screens: Screens) -> tuple[Router, Router]:
     router = Router(name="stats")
     nav = Router(name="stats.nav")
+    png_slot = Semaphore(1)
 
     def btn(actor: Actor, text: str, action: str, value: str, mode: str = PICTURE) -> InlineKeyboardButton:
         return InlineKeyboardButton(text=text, callback_data=StCb(o=actor.user_id, t=0, a=action, v=value,
@@ -105,28 +112,44 @@ def build_stats_router(stats: Stats, screens: Screens) -> tuple[Router, Router]:
         return inline([move, kinds, [*switch(actor, "per", f"{kind.value}{shift}", mode),
                                      btn(actor, "📊 День", "sec", f"last.{_day_code(stats.today())}", mode)]])
 
-    async def show(bot: Bot, chat_id: int, query: CallbackQuery | None, *, png: bytes, text: str, caption: str,
-                   markup: InlineKeyboardMarkup, mode: str) -> None:
+    async def show(bot: Bot, chat_id: int, query: CallbackQuery | None, *, data: DayStats | Overview,
+                   markup: InlineKeyboardMarkup, mode: str, started: float) -> None:
         """Картинка или моноширинный текст — в том же сообщении. Сообщение с картинкой Telegram не превращает в
         текстовое (и наоборот), поэтому при смене вида старое удаляется, а новое встаёт на его место."""
         message = query.message if query is not None else None
         old = message if isinstance(message, Message) else None
+        prepared = perf_counter()
+        png = b""
         if mode == TEXT:
+            text = day_text(data) if isinstance(data, DayStats) else overview_text(data)
             body = f"<pre>{html.escape(text)}</pre>"  # заголовок — первая строка таблицы
+            rendered = perf_counter()
             if old is not None and not old.photo:
                 await bot.edit_message_text(body, chat_id=chat_id, message_id=old.message_id, parse_mode="HTML",
                                             reply_markup=markup)
-                return
-            await replace(bot, chat_id, old)
-            await bot.send_message(chat_id, body, parse_mode="HTML", reply_markup=markup)
-            return
-        photo = BufferedInputFile(png, filename="stats.png")
-        if old is not None and old.photo:
-            await bot.edit_message_media(InputMediaPhoto(media=photo, caption=caption), chat_id=chat_id,
-                                         message_id=old.message_id, reply_markup=markup)
-            return
-        await replace(bot, chat_id, old)
-        await bot.send_photo(chat_id, photo, caption=caption, reply_markup=markup)
+            else:
+                await replace(bot, chat_id, old)
+                await bot.send_message(chat_id, body, parse_mode="HTML", reply_markup=markup)
+        else:
+            async with png_slot:
+                if isinstance(data, DayStats):
+                    png = await to_thread(day_png, data)
+                else:
+                    png = await to_thread(overview_png, data)
+            rendered = perf_counter()
+            photo = BufferedInputFile(png, filename="stats.png")
+            caption = f"📊 {data.title}"
+            if old is not None and old.photo:
+                await bot.edit_message_media(InputMediaPhoto(media=photo, caption=caption), chat_id=chat_id,
+                                             message_id=old.message_id, reply_markup=markup)
+            else:
+                await replace(bot, chat_id, old)
+                await bot.send_photo(chat_id, photo, caption=caption, reply_markup=markup)
+        log.info(
+            "Статистика view=%s mode=%s prepare_ms=%.0f render_ms=%.0f telegram_ms=%.0f png_bytes=%d",
+            "day" if isinstance(data, DayStats) else "overview", mode,
+            (prepared - started) * 1000, (rendered - prepared) * 1000, (perf_counter() - rendered) * 1000, len(png),
+        )
 
     async def replace(bot: Bot, chat_id: int, old: Message | None) -> None:
         trail.result()
@@ -136,6 +159,7 @@ def build_stats_router(stats: Stats, screens: Screens) -> tuple[Router, Router]:
 
     async def show_day(bot: Bot, chat_id: int, actor: Actor, query: CallbackQuery | None, key: str | None,
                        day: date, mode: str = PICTURE) -> None:
+        started = perf_counter()
         chosen, sections = await stats.choose(actor, day)
         if key is not None and key in {s.key for s in sections}:
             chosen = key
@@ -144,8 +168,8 @@ def build_stats_router(stats: Stats, screens: Screens) -> tuple[Router, Router]:
         if data is None:
             await screens.home(bot, chat_id, actor, NO_SECTIONS)
             return
-        await show(bot, chat_id, query, png=day_png(data) if mode == PICTURE else b"", text=day_text(data),
-                   caption=f"📊 {data.title}", markup=day_markup(actor, chosen, day, sections, mode), mode=mode)
+        await show(bot, chat_id, query, data=data, markup=day_markup(actor, chosen, day, sections, mode), mode=mode,
+                   started=started)
 
     def is_label(text: str | None) -> bool:
         entry = screens.menu.get(KEY)
@@ -181,11 +205,11 @@ def build_stats_router(stats: Stats, screens: Screens) -> tuple[Router, Router]:
     async def overview(query: CallbackQuery, callback_data: StCb, bot: Bot, actor: Actor) -> None:
         kind, shift = period_of(callback_data.v)
         mode = mode_of(callback_data)
-        data = await stats.overview(actor, kind, shift)
         await query.answer()
-        await show(bot, query.from_user.id, query, png=overview_png(data) if mode == PICTURE else b"",
-                   text=overview_text(data), caption=f"📊 {data.title}",
-                   markup=period_markup(actor, kind, shift, mode), mode=mode)
+        started = perf_counter()
+        data = await stats.overview(actor, kind, shift)
+        await show(bot, query.from_user.id, query, data=data, markup=period_markup(actor, kind, shift, mode),
+                   mode=mode, started=started)
 
     # --- «⚙️ Настройки» → «📊 Итоги: КБЖУ»: какие строки еды показывать в обзоре (правки 1.0.2) ---
     async def nutrients_markup(actor: Actor) -> InlineKeyboardMarkup:
