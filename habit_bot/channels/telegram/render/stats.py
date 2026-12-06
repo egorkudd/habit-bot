@@ -66,7 +66,7 @@ def fit_ratio(image: Image.Image) -> Image.Image:
 def _png(image: Image.Image) -> bytes:
     image = fit_ratio(image)
     buffer = io.BytesIO()
-    image.save(buffer, format="PNG", optimize=True)
+    image.save(buffer, format="PNG", compress_level=3)
     return buffer.getvalue()
 
 
