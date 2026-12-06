@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import sqlite3
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from alembic import command
-from alembic.config import Config
-from alembic.script import ScriptDirectory
+if TYPE_CHECKING:
+    from alembic.config import Config
 
 MIGRATIONS_DIR = Path(__file__).resolve().parent.parent / "migrations"
 
 
 def alembic_config(sync_url: str) -> Config:
+    from alembic.config import Config
+
     cfg = Config()
     cfg.set_main_option("script_location", str(MIGRATIONS_DIR))
     cfg.set_main_option("sqlalchemy.url", sync_url)
@@ -20,6 +22,13 @@ def alembic_config(sync_url: str) -> Config:
 
 
 def head_revision() -> str:
+    try:
+        return (MIGRATIONS_DIR / ".head").read_text(encoding="ascii").strip()
+    except FileNotFoundError:
+        pass
+
+    from alembic.script import ScriptDirectory
+
     heads = ScriptDirectory.from_config(alembic_config("sqlite://")).get_heads()
     if len(heads) != 1:
         raise RuntimeError(f"Ожидалась одна голова миграций, найдено: {heads}")
@@ -42,6 +51,9 @@ def current_revision(db_path: Path) -> str | None:
 
 def migrate(sync_url: str, target: str = "head") -> None:
     """Поднимает или опускает схему до ``target``."""
+    from alembic import command
+    from alembic.script import ScriptDirectory
+
     cfg = alembic_config(sync_url)
     script = ScriptDirectory.from_config(cfg)
     db_path = Path(sync_url.removeprefix("sqlite:///"))

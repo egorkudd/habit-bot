@@ -13,6 +13,12 @@ def test_not_a_reply(text: str) -> None:
         parse_reply(text)
 
 
+def test_import_rejects_excess_actions_instead_of_truncating() -> None:
+    payload = json.dumps([{"type": "day.off", "day": "2026-11-02"}] * 2)
+    with pytest.raises(ReplyInvalid, match="больше 1 действий"):
+        parse_reply(payload, limit=1, bare_list=True)
+
+
 def test_bad_parts_dropped() -> None:
     good = {"type": "day.off", "day": "2026-11-02"}
     reply = parse_reply(json.dumps({"actions": [good, {"type": "rm -rf"}, {"type": "weight.record", "kg": 5}],

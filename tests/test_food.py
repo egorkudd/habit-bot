@@ -92,3 +92,19 @@ async def test_without_telegram_same_result(app: Any) -> None:
         await food.multiply(actor, "0" * 32, Decimal(2))
     with pytest.raises(AppError):
         await food.add_from_catalog(actor, "0" * 32)
+
+
+async def test_multi_save_is_atomic_and_idempotent(app: Any) -> None:
+    actor = await register_active(app)
+    food = app.ctx.services["food"]
+    first, second = [await food.create_item(actor, name=name, kind="recipe", unit=Unit.PORTION,
+                                           nutrients=Nutrients.of(100, 5, 5, 10), price=None)
+                     for name in ("Суп", "Салат")]
+    with pytest.raises(AppError):
+        await food.log_items(actor, [(first.public_id, Decimal(1)), (second.public_id, Decimal(100))],
+                             day=DAY, request_id="multi")
+    assert await food.entries(actor, DAY) == []
+    selection = [(first.public_id, Decimal(1)), (second.public_id, Decimal(2))]
+    result = await food.log_items(actor, selection, day=DAY, request_id="multi")
+    assert await food.log_items(actor, selection, day=DAY, request_id="multi") == result
+    assert len(result) == len(await food.entries(actor, DAY)) == 2

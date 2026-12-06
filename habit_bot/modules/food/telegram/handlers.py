@@ -269,6 +269,8 @@ def build_food_router(
     async def multi_screen(bot: Bot, chat_id: int, actor: Actor, state: FSMContext, day: date) -> None:
         data = await state.get_data()
         chosen = await multi_items(actor, state)
+        if not chosen:
+            raise AppError("UI-STALE")
         active = min(int(data.get("act", 0)), len(chosen) - 1)
         token = await dialog_token(state)
         total = NOTHING
@@ -344,6 +346,8 @@ def build_food_router(
         """Количество для ▶; затем ▶ — на следующее блюдо (на последнем остаётся)."""
         data = await state.get_data()
         chosen = await multi_items(actor, state)
+        if not chosen:
+            raise AppError("UI-STALE")
         active = min(int(data.get("act", 0)), len(chosen) - 1)
         item = chosen[active][0]
         check_quantity(item.unit, amount)  # вне пределов — подсказка, ввод остаётся
@@ -363,18 +367,18 @@ def build_food_router(
         await multi_amount(bot, message.chat.id, actor, state, record_day, parse_number(message.text or ""))
 
     @router.callback_query(StateFilter(FoodInput.multi), FCb.filter(F.a == "msave"))
-    async def multi_save(query: CallbackQuery, bot: Bot, actor: Actor, state: FSMContext, record_day: date,
-                         request_id: str | None) -> None:
+    async def multi_save(query: CallbackQuery, callback_data: FCb, bot: Bot, actor: Actor, state: FSMContext,
+                         record_day: date) -> None:
         chosen = await multi_items(actor, state)
         if not chosen:
             await screens.refuse_button(bot, query, actor, "UI-STALE")
             return
+        logged = await food.log_items(actor, [(item.public_id, qty) for item, qty in chosen],
+                                      day=record_day, request_id=f"food:multi:{callback_data.t}")
+        if await dialog_token(state) == callback_data.t:
+            await state.clear()
         await screens.close_buttons(query)
         trail.discard(message_id(query))
-        await state.clear()
-        logged = [await food.log_item(actor, item.public_id, quantity=qty, day=record_day,
-                                      request_id=f"{request_id}#{n}" if request_id else None)
-                  for n, (item, qty) in enumerate(chosen)]
         trail.result()
         text = "\n".join([f"🍽 Записано {len(logged)}:", *(f"• {entry_line(e)}" for e in logged)])
         await send_card(bot, query.from_user.id, actor, text, record_day,
